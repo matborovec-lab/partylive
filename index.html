@@ -9,7 +9,7 @@
   <meta name="apple-mobile-web-app-capable" content="yes" />
   <meta name="apple-mobile-web-app-status-bar-style" content="black-translucent" />
   <meta name="theme-color" content="#070a14" />
-  <title>PártyLive v7.4 – Interaktivní párty scoreboard</title>
+  <title>PártyLive basa – Interaktivní párty scoreboard</title>
 
   <!-- Tailwind CSS CDN -->
   <script src="https://cdn.tailwindcss.com"></script>
@@ -427,6 +427,13 @@
               <span class="text-[10px] font-bold text-slate-400">Auto-vyhodnocení</span>
             </div>
             <p class="text-[11px] text-slate-300 leading-snug">Po schválení (>50 %) se zobrazí otázka na TV i mobilu. Vyhodnotí se sama po hlasování všech nebo po limitu.</p>
+            <div class="grid grid-cols-2 gap-2">
+              <button type="button" data-ml-mode="random" class="ml-mode-btn py-2 px-2 rounded-xl border font-extrabold text-[11px] leading-tight transition bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200">🎲 Vygenerovat Kdo by spíš</button>
+              <button type="button" data-ml-mode="custom" class="ml-mode-btn py-2 px-2 rounded-xl border font-extrabold text-[11px] leading-tight transition bg-slate-950 border-white/10 text-slate-400">✍️ Napsat vlastní Kdo by spíš</button>
+            </div>
+            <div id="game-ml-custom-wrap" class="hidden space-y-1">
+              <input id="game-ml-custom-prompt" type="text" maxlength="120" placeholder="Např. Kdo by spíš usnul první?" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-fuchsia-400/40 text-xs text-white focus:outline-none focus:border-fuchsia-400" />
+            </div>
             <select id="game-ml-drink" class="w-full px-3 py-2 rounded-xl bg-slate-950 border border-white/15 text-xs text-white font-semibold"></select>
             <button id="btn-start-ml" type="button" class="w-full py-2.5 rounded-xl bg-gradient-to-r from-fuchsia-500 to-purple-600 text-white font-extrabold text-xs shadow">Navrhnout Kdo by spíš</button>
           </div>
@@ -931,7 +938,7 @@ service cloud.firestore {
     const draftState = {
       profileAvatar: AVATARS[0], profileGender: 'm', searchResults: [],
       inviteTarget: '', inviteDrink: 'shot_40',
-      rouletteDrink: 'shot_40', mlDrink: 'shot_40',
+      rouletteDrink: 'shot_40', mlDrink: 'shot_40', mlMode: 'random',
       gambaTarget: '', gambaDrink: 'shot_40',
       customIngredients: [], pendingSpirit: null,
       confirmDrinkId: null, selectedTvPlayerId: null, _lastSearchReqId: null,
@@ -1615,6 +1622,15 @@ service cloud.firestore {
     // =========================================================================
     const barColorClass = (remMs) => remMs < 6000 ? 'bg-rose-500 bar-urgent' : remMs < 12000 ? 'bg-amber-400' : 'bg-emerald-400';
 
+    function renderMlModeControls() {
+      const isCustom = draftState.mlMode === 'custom';
+      document.querySelectorAll('.ml-mode-btn').forEach(b => {
+        const act = b.dataset.mlMode === draftState.mlMode;
+        b.className = `ml-mode-btn py-2 px-2 rounded-xl border font-extrabold text-[11px] leading-tight transition ${act ? 'bg-fuchsia-500/25 border-fuchsia-400 text-fuchsia-200' : 'bg-slate-950 border-white/10 text-slate-400'}`;
+      });
+      $('game-ml-custom-wrap')?.classList.toggle('hidden', !isCustom);
+    }
+
     function renderProfileControls() {
       $('prof-avatar-grid').innerHTML = AVATARS.map(av => `<button type="button" data-pick-avatar="${av}" class="h-10 rounded-xl text-xl flex items-center justify-center border transition ${draftState.profileAvatar === av ? 'bg-emerald-500/25 border-emerald-400 scale-105' : 'bg-slate-950 border-white/10'}">${av}</button>`).join('');
       document.querySelectorAll('.prof-gender-btn').forEach(b => {
@@ -2220,15 +2236,33 @@ service cloud.firestore {
           r.activeGame = ag; return r;
         });
       });
+      document.querySelectorAll('.ml-mode-btn').forEach(b => b.addEventListener('click', () => {
+        draftState.mlMode = b.dataset.mlMode;
+        renderMlModeControls();
+        if (draftState.mlMode === 'custom') $('game-ml-custom-prompt')?.focus();
+      }));
+      renderMlModeControls();
       $('btn-start-ml').addEventListener('click', async () => {
         if (!requireLoginOrRedirect()) return;
-        await mutateRoom(r => {
+        const customPrompt = ($('game-ml-custom-prompt')?.value || '').trim();
+        if (draftState.mlMode === 'custom' && !customPrompt) {
+          toast('Napiš vlastní otázku Kdo by spíš!', 'warn');
+          $('game-ml-custom-prompt')?.focus();
+          return;
+        }
+        const promptText = draftState.mlMode === 'custom'
+          ? customPrompt
+          : MOST_LIKELY_PROMPTS[Math.floor(Math.random() * MOST_LIKELY_PROMPTS.length)];
+        const ok = await mutateRoom(r => {
           if (r.activeGame) { toast('Už běží jiná aktivita!', 'warn'); return null; }
           const dr = normalizeDrink(r.drinks.find(x => x.id === $('game-ml-drink').value)), users = Object.values(r.users || {}), now = Date.now();
-          const ag = { id: uid('gm'), type: 'most_likely', status: 'vote_start', initiatorId: myUserId, initiatorName: r.users[myUserId]?.name, drink: dr, prompt: MOST_LIKELY_PROMPTS[Math.floor(Math.random() * MOST_LIKELY_PROMPTS.length)], votes: { [myUserId]: 'yes' }, playerVotes: {}, createdAt: now, expiresAt: now + (r.settings?.voteTimeoutSec || 30) * 1000 };
+          const ag = { id: uid('gm'), type: 'most_likely', status: 'vote_start', initiatorId: myUserId, initiatorName: r.users[myUserId]?.name, drink: dr, prompt: promptText, votes: { [myUserId]: 'yes' }, playerVotes: {}, createdAt: now, expiresAt: now + (r.settings?.voteTimeoutSec || 30) * 1000 };
           if (1 > users.length / 2) ag.status = 'voting';
           r.activeGame = ag; return r;
         });
+        if (ok && draftState.mlMode === 'custom' && $('game-ml-custom-prompt')) {
+          $('game-ml-custom-prompt').value = '';
+        }
       });
       $('btn-start-gamba').addEventListener('click', async () => {
         if (!requireLoginOrRedirect()) return;
