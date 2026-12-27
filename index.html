@@ -1097,23 +1097,7 @@ service cloud.firestore {
       }).join('');
     }
 
-    function mountArenaGif(container, slotKey, phase) {
-      if (!container) return;
-      const asset = mediaAssets[slotKey];
-      if (asset && asset.url) {
-        const img = document.createElement('img');
-        img.alt = slotKey;
-        container.innerHTML = '';
-        container.appendChild(img);
-        if (asset.source === 'github') {
-          img.src = `${asset.url}?t=${Date.now()}`;
-        } else {
-          img.src = '';
-          requestAnimationFrame(() => { img.src = asset.url; });
-        }
-        return;
-      }
-      // Clean animated inline SVG/emoji fallback inside the same parchment frame
+    function renderArenaFallback(container, phase) {
       if (phase === 'pending') {
         container.innerHTML = `<div class="flex flex-col items-center justify-center text-amber-950 select-none"><div class="text-5xl animate-bounce">⚔️</div><div class="text-xs font-extrabold uppercase tracking-wider mt-1">Čekání na přijetí…</div></div>`;
       } else if (phase === 'dueling') {
@@ -1121,6 +1105,25 @@ service cloud.firestore {
       } else {
         container.innerHTML = `<div class="flex flex-col items-center justify-center text-amber-950 select-none"><div class="text-5xl">👑</div><div class="text-xs font-extrabold uppercase tracking-wider mt-1">Vítěz určen!</div></div>`;
       }
+    }
+
+    function mountArenaGif(container, slotKey, phase) {
+      if (!container) return;
+      const asset = mediaAssets[slotKey];
+      if (asset && asset.url) {
+        const img = document.createElement('img');
+        img.alt = slotKey;
+        img.onerror = () => renderArenaFallback(container, phase);
+        container.innerHTML = '';
+        container.appendChild(img);
+        if (asset.source === 'github') {
+          img.src = `${asset.url}?t=${Date.now()}`;
+        } else {
+          requestAnimationFrame(() => { img.src = asset.url; });
+        }
+        return;
+      }
+      renderArenaFallback(container, phase);
     }
 
     // =========================================================================
@@ -1724,6 +1727,7 @@ service cloud.firestore {
         const o = ag.mockOdds || (roomState.users[ag.initiatorId] && roomState.users[ag.targetId] ? computeBacOdds(pA, pB) : { bacA: 0.45, bacB: 0.15, loseA: 42, loseB: 58 });
 
         if (ag.status === 'pending') {
+          if (!isFresh) return;
           const tot = Math.max(1000, (ag.expiresAt || now) - (ag.createdAt || now)), rem = Math.max(0, (ag.expiresAt || now) - now);
           ct.innerHTML = `
             <div class="rounded-3xl bg-slate-900/95 border-2 border-amber-500/75 p-[2.2cqw] text-center space-y-[1.4cqh] shadow-2xl">
@@ -1741,11 +1745,12 @@ service cloud.firestore {
                 <div class="w-full h-2.5 rounded-full bg-white/10 overflow-hidden"><div data-expire-bar="${ag.expiresAt}" data-expire-total="${tot}" class="h-full transition-all duration-300 ${barColorClass(rem)}" style="width:${clamp((rem/tot)*100,0,100)}%"></div></div>
               </div>
             </div>`;
-          if (isFresh) mountArenaGif($('duel-wait-arena'), 'cekani', 'pending');
+          mountArenaGif($('duel-wait-arena'), 'cekani', 'pending');
           return;
         }
 
         if (ag.status === 'dueling') {
+          if (!isFresh) return;
           const durSec = clamp(Number(ag.duelDurationSec || roomState.settings?.duelDurationSec || 4.5), 1.5, 12.0);
           ct.innerHTML = `
             <div class="rounded-3xl bg-slate-900/95 border-2 border-rose-500/80 p-[2.2cqw] text-center space-y-[1.4cqh] shadow-2xl">
@@ -1760,16 +1765,16 @@ service cloud.firestore {
                 <div class="w-full h-3 rounded-full bg-white/10 overflow-hidden"><div id="duel-progress-bar" class="h-full bg-gradient-to-r from-amber-400 via-rose-500 to-amber-300" style="width:0%"></div></div>
               </div>
             </div>`;
-          if (isFresh) {
-            mountArenaGif($('duel-fight-arena'), 'boj', 'dueling');
-            requestAnimationFrame(() => { const bar = $('duel-progress-bar'); if (bar) { bar.style.transition = `width ${Math.round(durSec * 1000)}ms linear`; bar.style.width = '100%'; } });
-            playDuelAudio(durSec, true);
-            if (!localDuelPreview) duckSpotify(true);
-          }
+          mountArenaGif($('duel-fight-arena'), 'boj', 'dueling');
+          requestAnimationFrame(() => { const bar = $('duel-progress-bar'); if (bar) { bar.style.transition = `width ${Math.round(durSec * 1000)}ms linear`; bar.style.width = '100%'; } });
+          playDuelAudio(durSec, true);
+          if (!localDuelPreview) duckSpotify(true);
           return;
         }
 
         if (ag.status === 'revealed') {
+          if (!isFresh) return;
+          duelSfxTimers.forEach(t => clearTimeout(t)); duelSfxTimers = [];
           const loser = ag.loserId === pA.id ? pA : pB;
           const winner = loser.id === pA.id ? pB : pA;
           const tot = Math.max(1000, (ag.autoCloseAt || now) - (ag.resultAt || now)), rem = Math.max(0, (ag.autoCloseAt || now) - now);
@@ -1782,7 +1787,7 @@ service cloud.firestore {
               <div class="text-xs font-bold text-amber-200">Na mobilu mu právě běží odpočet ${vSec} s na potvrzení!</div>
               <div class="w-full max-w-md mx-auto h-2 rounded-full bg-white/10 overflow-hidden"><div data-expire-bar="${ag.autoCloseAt}" data-expire-total="${tot}" class="h-full bg-emerald-400 transition-all duration-300" style="width:${clamp((rem/tot)*100,0,100)}%"></div></div>
             </div>`;
-          if (isFresh) mountArenaGif($('duel-result-arena'), 'vysledek', 'revealed');
+          mountArenaGif($('duel-result-arena'), 'vysledek', 'revealed');
           return;
         }
       }
@@ -1842,11 +1847,17 @@ service cloud.firestore {
         if (ag.type === 'gamba') {
           if (ag.targetId === myUserId) {
             parts.push(`<div class="rounded-2xl p-3 bg-rose-950/60 border border-rose-400/70 space-y-2"><div class="flex justify-between text-xs font-extrabold"><span class="text-rose-200">⚔️ Duel 1v1 (${esc(dr.name)})</span><span data-timer-short="${ag.expiresAt}" class="font-mono text-amber-300">${fmtSecShort(ag.expiresAt - now)}</span></div><div class="grid grid-cols-2 gap-2"><button type="button" data-accept-gamba="1" class="py-2 rounded-xl bg-rose-500 text-white text-xs font-extrabold">⚔️ Přijmout duel!</button><button type="button" data-decline-gamba="1" class="py-2 rounded-xl bg-white/10 text-slate-200 text-xs font-bold">✕ Odmítnout</button></div></div>`);
+          } else if (ag.initiatorId === myUserId) {
+            const tgt = roomState.users[ag.targetId];
+            parts.push(`<div class="rounded-2xl p-3 bg-slate-900/90 border border-amber-400/40 flex justify-between gap-2 text-xs font-extrabold"><span class="text-amber-200 truncate">⚔️ Čekáme na ${esc(tgt?.name || 'soupeře')} (${esc(dr.emoji)} ${esc(dr.name)})</span><span data-timer-short="${ag.expiresAt}" class="font-mono text-amber-300 shrink-0">${fmtSecShort(ag.expiresAt - now)}</span></div>`);
           }
         } else {
           const mv = ag.votes?.[myUserId];
           parts.push(`<div class="rounded-2xl p-3 bg-slate-900/95 border border-cyan-400/50 space-y-2"><div class="flex justify-between text-xs font-extrabold"><span class="text-white">${ag.type === 'roulette' ? '🎰 Ruleta' : '👉 Kdo by spíš'} (${esc(dr.name)})</span><span data-timer-short="${ag.expiresAt}" class="font-mono text-amber-300">${fmtSecShort(ag.expiresAt - now)}</span></div><div class="grid grid-cols-2 gap-2"><button type="button" data-vote-start="yes" class="py-2 rounded-xl text-xs font-extrabold border ${mv === 'yes' ? 'bg-emerald-500 border-emerald-200 text-slate-950' : 'bg-slate-800 border-white/10 text-white'}">👍 Souhlasím</button><button type="button" data-vote-start="no" class="py-2 rounded-xl text-xs font-extrabold border ${mv === 'no' ? 'bg-rose-500 border-rose-200 text-white' : 'bg-slate-800 border-white/10 text-white'}">👎 Nechci</button></div></div>`);
         }
+      } else if (ag && ag.type === 'gamba' && ag.status === 'dueling' && (ag.initiatorId === myUserId || ag.targetId === myUserId)) {
+        const dr = normalizeDrink(ag.drink);
+        parts.push(`<div class="rounded-2xl p-3 bg-rose-950/55 border border-amber-400/60 flex justify-between gap-2 text-xs font-extrabold"><span class="text-amber-200 truncate">⚔️ Duel probíhá! (${esc(dr.emoji)} ${esc(dr.name)})</span><span data-timer-short="${ag.spinEndsAt || now}" class="font-mono text-rose-300 shrink-0">${fmtSecShort((ag.spinEndsAt || now) - now)}</span></div>`);
       } else if (ag && ag.type === 'most_likely' && ag.status === 'voting') {
         const myPick = ag.playerVotes?.[myUserId];
         parts.push(`<div class="rounded-2xl p-3 bg-fuchsia-950/60 border border-fuchsia-400/70 space-y-2"><div class="flex justify-between text-[11px] font-extrabold"><span class="text-fuchsia-300 uppercase">👉 Kdo by spíš...?</span><span data-timer-short="${ag.expiresAt}" class="font-mono text-amber-300">${fmtSecShort(ag.expiresAt - now)}</span></div><div class="text-xs font-extrabold text-white">${esc(ag.prompt)}</div><div class="grid grid-cols-2 gap-1.5">${Object.values(roomState.users || {}).map(u => `<button type="button" data-vote-ml="${esc(u.id)}" class="py-2 px-2 rounded-xl text-xs font-bold border truncate ${myPick === u.id ? 'bg-fuchsia-500 border-fuchsia-200 text-white' : 'bg-slate-950/80 border-white/10 text-slate-200'}">${esc(u.avatar)} ${esc(u.name)}</button>`).join('')}</div></div>`);
@@ -2041,32 +2052,51 @@ service cloud.firestore {
         });
       }
 
-      if (currentMode === 'mobile' || localDuelPreview) return;
+      if (localDuelPreview) return;
       const ag = roomState.activeGame; if (!ag) return;
+      const isHost = currentMode !== 'mobile';
+      const isParticipant = Boolean(myUserId && (ag.initiatorId === myUserId || ag.targetId === myUserId));
+      const fallbackGraceMs = 2500;
+      if (!isHost && !(ag.type === 'gamba' && isParticipant)) return;
 
-      if ((ag.status === 'revealed' || ag.status === 'cancelled') && ag.autoCloseAt && now >= ag.autoCloseAt) {
-        await mutateRoom(r => { r.activeGame = null; return r; }); stopDuelAudio(); duckSpotify(false);
-      } else if ((ag.status === 'spinning' || ag.status === 'dueling') && ag.spinEndsAt && now >= ag.spinEndsAt) {
-        await mutateRoom(r => {
-          if (!r.activeGame || r.activeGame.id !== ag.id) return null;
+      const closeAt = Number(ag.autoCloseAt || 0);
+      if ((ag.status === 'revealed' || ag.status === 'cancelled') && closeAt && now >= (isHost ? closeAt : closeAt + fallbackGraceMs)) {
+        const closed = await mutateRoom(r => {
+          if (!r.activeGame || r.activeGame.id !== ag.id || r.activeGame.status !== ag.status) return null;
+          r.activeGame = null;
+          return r;
+        });
+        if (closed) { stopDuelAudio(); duckSpotify(false); }
+      } else if ((ag.status === 'spinning' || ag.status === 'dueling') && ag.spinEndsAt && now >= (isHost ? ag.spinEndsAt : ag.spinEndsAt + fallbackGraceMs)) {
+        if (!isHost && ag.type !== 'gamba') return;
+        const resolved = await mutateRoom(r => {
+          if (!r.activeGame || r.activeGame.id !== ag.id || r.activeGame.status !== ag.status) return null;
           const dr = normalizeDrink(r.activeGame.drink), loser = r.users[r.activeGame.loserId];
           const t = Date.now(), closeMs = (r.settings?.revealCloseSec || 8) * 1000;
           r.activeGame.status = 'revealed'; r.activeGame.resultAt = t; r.activeGame.autoCloseAt = t + closeMs;
-          addPendingDrink(r, { userId: r.activeGame.loserId, drink: dr, source: 'game', sourceLabel: ag.type === 'roulette' ? '🎰 Ruleta se všemi' : '⚔️ Gamba 1v1' });
+          if (loser) {
+            addPendingDrink(r, { userId: r.activeGame.loserId, drink: dr, source: 'game', sourceLabel: ag.type === 'roulette' ? '🎰 Ruleta se všemi' : '⚔️ Gamba 1v1' });
+          }
           r.feed = pushFeed(r.feed, `${ag.type === 'roulette' ? '🎰 Ruleta' : '⚔️ Duel'}: ${loser?.name || 'Hráč'} pije ${dr.name}!`);
           return r;
         });
-        duckSpotify(false);
-      } else if ((ag.status === 'vote_start' || ag.status === 'pending') && ag.expiresAt && now >= ag.expiresAt) {
+        if (resolved) {
+          duelSfxTimers.forEach(t => clearTimeout(t)); duelSfxTimers = [];
+          duckSpotify(false);
+        }
+      } else if ((ag.status === 'vote_start' || ag.status === 'pending') && ag.expiresAt && now >= (isHost ? ag.expiresAt : ag.expiresAt + fallbackGraceMs)) {
+        if (!isHost && ag.type !== 'gamba') return;
         await mutateRoom(r => {
-          if (!r.activeGame || r.activeGame.id !== ag.id) return null;
+          if (!r.activeGame || r.activeGame.id !== ag.id || r.activeGame.status !== ag.status) return null;
           const dr = normalizeDrink(r.activeGame.drink);
           r.activeGame = { ...r.activeGame, status: 'cancelled', cancelReason: 'Čas vypršel!', autoCloseAt: Date.now() + 5000 };
-          addPendingDrink(r, { userId: ag.initiatorId, drink: dr, source: 'game', sourceLabel: 'Anti-spam trest' });
+          if (r.users[ag.initiatorId]) {
+            addPendingDrink(r, { userId: ag.initiatorId, drink: dr, source: 'game', sourceLabel: 'Anti-spam trest' });
+          }
           r.feed = pushFeed(r.feed, `🚫 Aktivita zrušena (timeout) → trest jde na ${ag.initiatorName}!`);
           return r;
         });
-      } else if (ag.type === 'most_likely' && ag.status === 'voting' && ag.expiresAt && now >= ag.expiresAt) {
+      } else if (isHost && ag.type === 'most_likely' && ag.status === 'voting' && ag.expiresAt && now >= ag.expiresAt) {
         await evaluateMostLikely(ag.id);
       }
     }
@@ -2201,13 +2231,21 @@ service cloud.firestore {
         });
       });
       $('btn-start-gamba').addEventListener('click', async () => {
-        if (!requireLoginOrRedirect()) return; const tid = $('game-gamba-target').value; if (!tid) return;
-        await mutateRoom(r => {
-          if (r.activeGame) { toast('Už běží jiná aktivita!', 'warn'); return null; }
+        if (!requireLoginOrRedirect()) return;
+        const tid = $('game-gamba-target').value;
+        if (!tid || tid === myUserId || !roomState.users[tid]) { toast('Vyber platného soupeře.', 'warn'); return; }
+        let busy = false;
+        const ok = await mutateRoom(r => {
+          busy = false;
+          if (r.activeGame) { busy = true; return null; }
+          if (!r.users[myUserId] || !r.users[tid]) return null;
           const dr = normalizeDrink(r.drinks.find(x => x.id === $('game-gamba-drink').value)), now = Date.now();
           r.activeGame = { id: uid('gm'), type: 'gamba', status: 'pending', initiatorId: myUserId, initiatorName: r.users[myUserId]?.name, targetId: tid, drink: dr, duelDurationSec: r.settings?.duelDurationSec || 4.5, createdAt: now, expiresAt: now + (r.settings?.voteTimeoutSec || 30) * 1000 };
+          r.feed = pushFeed(r.feed, `⚔️ ${r.users[myUserId].name} vyzval/a ${r.users[tid].name} na duel (${dr.emoji} ${dr.name})!`);
           return r;
         });
+        if (busy) toast('Už běží jiná aktivita!', 'warn');
+        else if (ok) toast('Výzva na duel odeslána!');
       });
 
       // Mirrored Challenge Actions
@@ -2278,15 +2316,32 @@ service cloud.firestore {
           }
           if (t.closest('[data-accept-gamba]')) {
             await mutateRoom(r => {
-              const ag = r.activeGame; if (!ag || ag.type !== 'gamba') return null;
-              const dur = clamp(r.settings?.duelDurationSec ?? 4.5, 1.5, 12.0);
-              ag.status = 'dueling'; ag.duelDurationSec = dur;
-              ag.loserId = pickWeightedLoserId([r.users[ag.initiatorId], r.users[ag.targetId]].filter(Boolean));
-              ag.spinEndsAt = Date.now() + Math.round(dur * 1000); return r;
+              const ag = r.activeGame;
+              if (!ag || ag.type !== 'gamba' || ag.status !== 'pending' || ag.targetId !== myUserId) return null;
+              const participants = [r.users[ag.initiatorId], r.users[ag.targetId]].filter(Boolean);
+              if (participants.length < 2) {
+                r.activeGame = { ...ag, status: 'cancelled', cancelReason: 'Jeden z hráčů už není v místnosti.', autoCloseAt: Date.now() + 5000 };
+                return r;
+              }
+              const dur = clamp(r.settings?.duelDurationSec ?? 4.5, 1.5, 12.0), now = Date.now();
+              ag.status = 'dueling'; ag.duelDurationSec = dur; ag.startedAt = now;
+              ag.loserId = pickWeightedLoserId(participants);
+              ag.spinEndsAt = now + Math.round(dur * 1000);
+              r.feed = pushFeed(r.feed, `⚔️ Duel začal: ${r.users[ag.initiatorId]?.name || 'Hráč'} vs. ${r.users[ag.targetId]?.name || 'Soupeř'}!`);
+              return r;
             }); return;
           }
           if (t.closest('[data-decline-gamba]')) {
-            await mutateRoom(r => { const ag = r.activeGame; if (!ag || ag.type !== 'gamba') return null; r.activeGame = { ...ag, status: 'cancelled', cancelReason: 'Soupeř duel odmítl!', autoCloseAt: Date.now() + 5000 }; addPendingDrink(r, { userId: ag.initiatorId, drink: ag.drink, source: 'game', sourceLabel: 'Anti-spam trest' }); return r; });
+            await mutateRoom(r => {
+              const ag = r.activeGame;
+              if (!ag || ag.type !== 'gamba' || ag.status !== 'pending' || ag.targetId !== myUserId) return null;
+              r.activeGame = { ...ag, status: 'cancelled', cancelReason: 'Soupeř duel odmítl!', autoCloseAt: Date.now() + 5000 };
+              if (r.users[ag.initiatorId]) {
+                addPendingDrink(r, { userId: ag.initiatorId, drink: ag.drink, source: 'game', sourceLabel: 'Anti-spam trest' });
+              }
+              r.feed = pushFeed(r.feed, `🚫 ${r.users[myUserId]?.name || 'Soupeř'} odmítl/a duel → trest jde na ${ag.initiatorName}!`);
+              return r;
+            });
           }
         });
       });
